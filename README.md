@@ -1,0 +1,11 @@
+# SF Connect POC
+
+## Sample .env file
+```
+POSTGRES_PASSWORD=
+SPLUNK_PASSWORD=
+
+APP_CLIENT_ID=
+APP_CLIENT_SECRET=
+APP_DB_PASSWORD=
+```

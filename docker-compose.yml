@@ -1,0 +1,37 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:latest
+    container_name: go-sf-connect-postgres
+    restart: always # Ensure the container restarts automatically if it stops
+    environment:
+      POSTGRES_DB: connect # Sets the database name
+      POSTGRES_USER: admin # Sets the database user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD} # Sets the password for the database user
+    ports:
+      - "5450:5432" # Map host port 5450 to container port 5432
+    networks:
+      - sfconnectnet
+  splunk:
+    image: splunk/splunk:latest
+    container_name: go-sf-connect-splunk
+    environment:
+      - SPLUNK_GENERAL_TERMS=--accept-sgt-current-at-splunk-com
+      - SPLUNK_START_ARGS=--accept-license
+      - SPLUNK_PASSWORD=${SPLUNK_PASSWORD}
+    ports:
+      - "8008:8000"
+      - "8009:8089"
+    volumes:
+      - splunk-var:/opt/splunk/var
+    networks:
+      - sfconnectnet
+
+volumes:
+  splunk-var:
+    driver: local
+
+networks:
+  sfconnectnet:
+    driver: bridge

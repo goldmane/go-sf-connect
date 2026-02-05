@@ -1,0 +1,21 @@
+settings:
+  log_level: debug
+  sync_enabled: true
+salesforce:
+  domain: "https://egoldman-241021-976-demo.my.salesforce.com"
+  client_id: "${APP_CLIENT_ID}"
+  client_secret: "${APP_CLIENT_SECRET}"
+database:
+  host: "localhost"
+  port: 5450
+  user: "admin"
+  password: "${APP_DB_PASSWORD}"
+  db: "connect"
+  sslmode: "disable"
+sync:
+  simulated: false
+  schema: sdo
+  objects:
+    - name: Account
+      fields:
+        - name: External_ID__c
