@@ -31,11 +31,15 @@ type ConfigSync struct {
 	Objects   []ConfigSyncObject
 }
 
+// type LoggingDefinition struct {
+// }
+
 type AppConfig struct {
 	Settings struct {
 		LogLevel    string `yaml:"log_level"`
 		SyncEnabled bool   `yaml:"sync_enabled"`
 	}
+	Logging    []map[string]string `yaml:"logging"`
 	Salesforce struct {
 		Domain       string `yaml:"domain"`
 		ClientId     string `yaml:"client_id"`

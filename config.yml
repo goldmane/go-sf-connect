@@ -1,6 +1,11 @@
 settings:
   log_level: debug
   sync_enabled: true
+logging:
+  - type: splunk
+    endpoint: ${SPLUNK_LOGGING_ENDPOINT}
+    token: ${SPLUNK_LOGGING_TOKEN}
+    log_level: info
 salesforce:
   domain: "https://egoldman-241021-976-demo.my.salesforce.com"
   client_id: "${APP_CLIENT_ID}"

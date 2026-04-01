@@ -10,6 +10,7 @@ import (
 	local_db_types "github.com/goldmane/go-sf-connect/pkg/local_db/types"
 	"github.com/goldmane/go-sf-connect/pkg/salesforce"
 	"github.com/goldmane/go-sf-connect/pkg/types"
+	"github.com/goldmane/go-sf-connect/pkg/util"
 	date_helpers "github.com/goldmane/go-sf-connect/pkg/util/dates"
 	error_handling "github.com/goldmane/go-sf-connect/pkg/util/errors"
 	"gorm.io/driver/postgres"
@@ -44,8 +45,8 @@ func SfAccessToken() string {
 }
 
 var (
-	appConfig *types.AppConfig
-	sfClient  *salesforce.SalesforceClient
+	app_config *types.AppConfig
+	sfClient   *salesforce.SalesforceClient
 )
 
 func main() {
@@ -54,19 +55,42 @@ func main() {
 	// load the config file
 	ac, err := types.NewAppConfig("./config.yml")
 	error_handling.Check("Error creating config object", err)
-	appConfig = ac
+	app_config = ac
+
+	var logger *log.Logger
+
+	if len(app_config.Logging) > 0 {
+		// loop through the logging section
+		for _, v := range app_config.Logging {
+			// there shouldbe a type
+			if type_val, ok := v["type"]; ok {
+				if type_val == "splunk" {
+					splunk_logger := &util.SplunkLogger{}
+					logger, err = splunk_logger.Setup(v)
+					error_handling.Check("Error setting up logging provider", err)
+					logger.Info("Splunk logger created")
+				}
+			} else {
+				logger.Errorln("Logging providers should have a type defined.")
+			}
+		}
+	} else {
+		logger.Infoln("No additional logging providers to set up.")
+	}
+
+	// return
 
 	// set up the SF client
-	sfClient = salesforce.NewClient(*appConfig)
+	sfClient = salesforce.NewClient(*app_config)
 
 	dsn := fmt.Sprintf(
 		"host=%s user=%s password=%s dbname=%s port=%d sslmode=%s",
-		appConfig.Database.Host,
-		appConfig.Database.User,
-		appConfig.Database.Password,
-		appConfig.Database.DB,
-		appConfig.Database.Port,
-		appConfig.Database.SslMode)
+		app_config.Database.Host,
+		app_config.Database.User,
+		app_config.Database.Password,
+		app_config.Database.DB,
+		app_config.Database.Port,
+		app_config.Database.SslMode)
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
 		NamingStrategy: schema.NamingStrategy{
 			NoLowerCase: true,
@@ -74,29 +98,27 @@ func main() {
 		},
 	})
 
-	if err != nil {
-		log.Fatal(err)
-	}
+	error_handling.Check("Error opening DB connection", err)
 
-	log.Infoln("Database connected")
+	logger.Infoln("Database connected")
 
 	db.AutoMigrate(&local_db_types.ConnectConfig{})
 	db.AutoMigrate(&local_db_types.ConnectJob{})
 
 	// fix the schema
-	if len(appConfig.Sync.Schema) > 0 {
-		log.Info("Creating the schema if it doesn't already exist")
-		schema_sql := fmt.Sprintf("CREATE SCHEMA IF NOT EXISTS %s", appConfig.Sync.Schema)
+	if len(app_config.Sync.Schema) > 0 {
+		logger.Infoln("Creating the schema if it doesn't already exist")
+		schema_sql := fmt.Sprintf("CREATE SCHEMA IF NOT EXISTS %s", app_config.Sync.Schema)
 		db.Exec(schema_sql)
 	}
 
 	sobject_schemas := make(map[string]salesforce.SobjectSchemaResult, 0)
 	// loop through the objects
-	for _, object := range appConfig.Sync.Objects {
+	for _, object := range app_config.Sync.Objects {
 		object_name := strings.ToLower(object.Name)
 		// get the table name
 		table_name := fmt.Sprintf("%s.%s",
-			appConfig.Sync.Schema,
+			app_config.Sync.Schema,
 			object_name,
 		)
 
@@ -108,7 +130,7 @@ func main() {
 		// so we can get the correct field type info
 		schema_result := sfClient.GetSobjectSchema(object.Name)
 		if schema_result == nil {
-			log.Println("Issue retrieving schema...skipping object")
+			logger.Errorln("Issue retrieving schema...skipping object")
 			continue
 		}
 		sobject_schemas[object_name] = *schema_result
@@ -116,7 +138,7 @@ func main() {
 		// process the fields
 		for _, field := range object.Fields {
 			field_name := strings.ToLower(field.Name)
-			log.Debugf("Processing field: %s", field_name)
+			logger.Debugf("Processing field: %s", field_name)
 
 			// make sure the field exists
 			field_found := false
@@ -130,7 +152,7 @@ func main() {
 						f.Name,
 						field_type,
 					)
-					log.Debug(field_create_sql)
+					logger.Debugln(field_create_sql)
 					db.Exec(field_create_sql)
 					error_handling.Check(fmt.Sprintf("Error creating field: %s", f.Name), db.Error)
 					// move on
@@ -140,21 +162,21 @@ func main() {
 			}
 
 			if !field_found {
-				log.Fatalf("Invalid field in config: %s\n", field.Name)
+				logger.Fatalf("Invalid field in config: %s\n", field.Name)
 			}
 		}
 
 		// start the job for this object (if allowed)
-		if !appConfig.Settings.SyncEnabled {
-			log.Println("Sync is DISABLED")
+		if !app_config.Settings.SyncEnabled {
+			logger.Infoln("Sync is DISABLED")
 			return
 		}
 
-		jw := NewJobWrapper(object, 1*time.Minute)
+		jw := NewJobWrapper(object, 1*time.Minute, logger)
 		jw.Exec = func(object_config types.ConfigSyncObject) {
 			// check the error count
 			if jw.ErrorCount >= 3 {
-				log.Infof("Error count exceeded (%d) for job %s", jw.ErrorCount, jw.JobName)
+				logger.Infof("Error count exceeded (%d) for job %s", jw.ErrorCount, jw.JobName)
 				jw.Ticker.Stop()
 				return
 			}
@@ -171,7 +193,7 @@ func main() {
 			if len(job_rows) > 0 {
 				job_timestamp = job_rows[0].ModifiedTimestamp
 			}
-			fmt.Printf("Job timestamp: %s\n", date_helpers.FormatSalesforceTimestamp(job_timestamp))
+			logger.Infof("Job timestamp: %s\n", date_helpers.FormatSalesforceTimestamp(job_timestamp))
 			connect_job.StartedTimestamp = job_timestamp
 
 			// get the query
@@ -180,7 +202,7 @@ func main() {
 				object_config.FieldNamesAsStringArray(),
 				job_timestamp,
 			)
-			log.Debugf("Bulk job query: %s", q)
+			logger.Debugf("Bulk job query: %s", q)
 			// set the job config
 			bulk_job_config := salesforce.BulkJobConfig{
 				Operation: "queryAll",
@@ -190,15 +212,15 @@ func main() {
 			var job_info salesforce.BulkJobCreateResult
 			var job_results salesforce.BulkJobResultsResult
 
-			if !appConfig.Sync.Simulated {
+			if !app_config.Sync.Simulated {
 				// start a bulk job
-				log.Traceln("Start SalesforceClient.StartBulkJob")
+				logger.Traceln("Start SalesforceClient.StartBulkJob")
 				ji, api_err, err := sfClient.StartBulkJob(bulk_job_config)
-				log.Traceln("End SalesforceClient.StartBulkJob")
+				logger.Traceln("End SalesforceClient.StartBulkJob")
 				error_handling.Check("Error starting bulk job", err)
 
 				if api_err != nil {
-					log.Printf("API error: %s\n", api_err)
+					logger.Errorf("API error: %s\n", api_err)
 					jw.ErrorCount += 1
 					return
 				}
@@ -208,7 +230,7 @@ func main() {
 
 				// create the job record
 				db.Create(connect_job)
-				log.Printf("Job started: %s\n", job_info.Id)
+				logger.Infof("Job started: %s\n", job_info.Id)
 
 				// wait for it to complete
 				for {
@@ -226,12 +248,12 @@ func main() {
 					}
 
 					// otherwise it's either InProgress or UploadComplete, so wait to check
-					fmt.Println("Not yet complete....waiting 10 seconds")
+					logger.Infof("Not yet complete....waiting 10 seconds")
 					time.Sleep(10 * time.Second)
 				}
 
 				// pull the results
-				fmt.Println("Now it's time to pull the results of the job")
+				logger.Infof("Now it's time to pull the results of the job")
 				job_results = *sfClient.GetBulkJobResults(job_info.Id)
 			} else {
 				// if simulated, pull the data from a file
@@ -276,7 +298,7 @@ func main() {
 					error_handling.Check("Error inserting row", db.Error)
 				}
 			} else {
-				log.Debugf("No results from the bulk job: %s", job_info.Id)
+				logger.Debugf("No results from the bulk job: %s", job_info.Id)
 			}
 		}
 		jw.Start()
@@ -284,7 +306,7 @@ func main() {
 
 	// NewJobWrapper("Other", 3*time.Second).Start()
 
-	select {}
+	select {} // needed
 
 }
 
@@ -296,15 +318,18 @@ type JobWrapper struct {
 	Ticker       time.Ticker
 	Exec         func(object_config types.ConfigSyncObject)
 	ErrorCount   uint
+
+	Logger *log.Logger
 }
 
-func NewJobWrapper(object_config types.ConfigSyncObject, timeout time.Duration) *JobWrapper {
+func NewJobWrapper(object_config types.ConfigSyncObject, timeout time.Duration, logger *log.Logger) *JobWrapper {
 	j := &JobWrapper{
 		ObjectConfig: object_config,
 		JobName:      object_config.Name,
 		Timeout:      timeout,
 		Ticker:       *time.NewTicker(timeout),
 		ErrorCount:   0,
+		Logger:       logger,
 	}
 	return j
 }
@@ -327,7 +352,7 @@ func (jw *JobWrapper) Start() error {
 					go func() {
 						jw.Mutex.Lock()
 						defer jw.Mutex.Unlock()
-						fmt.Printf("Run: %s\n", jw.JobName)
+						jw.Logger.Infof("Run: %s\n", jw.JobName)
 						jw.Exec(jw.ObjectConfig)
 					}()
 				} else {

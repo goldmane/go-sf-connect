@@ -1,0 +1,6 @@
+---
+splunk:
+  hec:
+    enable: True
+    ssl: False
+    token: ${SPLUNK_HEC_TOKEN}

@@ -14,15 +14,20 @@ services:
     networks:
       - sfconnectnet
   splunk:
-    image: splunk/splunk:latest
+    image: go-sf-connect-splunk:latest
+    build:
+      dockerfile: ./docker/splunk/Dockerfile
     container_name: go-sf-connect-splunk
     environment:
       - SPLUNK_GENERAL_TERMS=--accept-sgt-current-at-splunk-com
       - SPLUNK_START_ARGS=--accept-license
       - SPLUNK_PASSWORD=${SPLUNK_PASSWORD}
+      - SPLUNK_HEC_TOKEN=${SPLUNK_LOGGING_TOKEN}
     ports:
-      - "8008:8000"
-      - "8009:8089"
+      - "8000:8000"
+      - "8088:8088"
+      - "8089:8089"
+      - "9997:9997"
     volumes:
       - splunk-var:/opt/splunk/var
     networks:
